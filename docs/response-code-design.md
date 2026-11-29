@@ -75,20 +75,24 @@
 凡需要前端按 `code` / `msg` 分支的响应，**必须返回 HTTP 200**（body 才能被 SDK 解包）。
 因此自定义业务码（1000+ / 2xxx / 3xxx / 4xxx / 41xx）一律映射为 **HTTP 200**。
 
-### R3　HTTP 状态码只表达 HTTP 层语义
+### R3　HTTP 非 200 只留「真正的报错」
 
-只用于「前端全局兜底 / 网关 / 监控能自行处理、不需要读文案」的场景：
+**业务类失败（未登录 / 无权限 / 参数非法 / 资源不存在 / 限流 / 冲突等一切 4xx 语义）
+一律用 HTTP 200 + `body.code` 承载**，不再占用 HTTP 状态码。
 
 | HTTP | 场景 | 前端全局处理 |
 |---|---|---|
-| 401 | 未登录、令牌失效 | 跳登录（前端已同时兼容 `code === -101`） |
-| 403 | 无权限 | 提示无权限 |
-| 404 | **路由**不存在 | 开发期错误 |
-| 405 / 408 / 410 | 方法 / 超时 / 已下线 | — |
-| 429 | 网关级限流 | 稍后重试 |
-| 5xx | 服务端故障、依赖不可用、未捕获异常 | 全局「服务器繁忙」+ **告警** |
+| **200** | 一切业务结果：成功、未登录（`code=-101`）、无权限（`code=-403`）、参数非法（`code=400`）、资源不存在、限流…… | 只按 `body.code` 分支 |
+| **5xx** | **真报错**：服务端故障、依赖不可用、上游不可达、未捕获异常 | 全局「服务器繁忙」+ **推送 pushme 告警** |
 
-约定：**只有 5xx 才应触发告警**。业务失败改由 `body.code` 维度做统计。
+约定：
+- **只有 5xx 才算「真正的报错」**，才允许返回非 200，并且必须走告警推送（pushme）；
+- 4xx 是「调用方可自行修正」的预期结果，不是告警语义，**既不返回非 200，也不推送**；
+- 业务失败统计改由 `body.code` 维度做。
+
+> 为什么连 401 / 403 也让出 HTTP 语义：网关、各后端、前端 SDK 三处对 401 的处理长期
+> 互相打架（网关 hard-code `resp.status(401)`、`ErrorStatusMiddleware` 又把 200 改写回 401），
+> 且「未登录」在 B 站口径里就是一个业务结果（`code=-101`）。统一 200 后只有一条判定源。
 
 ---
 
@@ -97,14 +101,16 @@
 | 业务码 | HTTP | 依据 |
 |---|---|---|
 | `0` SUCCESS | 200 | 成功（含 R1 的「无数据 / 未就绪」） |
-| `-101` NOT_LOGGED_IN | 401 | 未登录（B 站官方约定码值，前端据此跳登录） |
-| `400 ~ 599` | **同值** | 码值本身就是 HTTP 语义码（400/401/403/404/405/408/409/410/429/5xx），直接沿用 |
+| `-101` NOT_LOGGED_IN | **200** | 未登录是业务结果，由 `body.code` 表达（前端同时认 `code === -101`） |
+| `400 ~ 499` | **200** | 参数非法 / 未授权 / 无权限 / 不存在 / 冲突 / 限流 —— 全部是「可修正的业务失败」，不是报错 |
+| `500 ~ 599` | **同值** | 真正的服务端报错，保留 HTTP 语义并触发 pushme 告警 |
 | 其余自定义码（1000+ / 2xxx / 3xxx / 4xxx / 41xx） | **200** | 业务语义，只由 `body.code` 表达（R2） |
-| 未登记 / 未知码 | **200** | 不再隐式兜底 400；未知码属业务语义，由 `body.code` 表达 |
+| 未登记 / 未知码 | **200** | 未知码属业务语义，由 `body.code` 表达 |
 | 其他负数码 | 200 | 同「业务语义」处理 |
 
-> 关键变化：**兜底值由 400 改为 200**。这条规则一改，
-> 所有「手写 `error_response(code=1006)`」与「抛业务异常」两条链路的对外表现同时被纠正。
+> 关键变化：**4xx 段整体让出 200**。这条规则一改，
+> 「未登录 401」「无权限 403」「路由 404」「参数 400」全部收敛到 200，
+> 所有「手写 `error_response(code=403)`」与「抛业务异常」两条链路的对外表现同时被纠正。
 
 ### 3.1 现有业务码归类
 
@@ -141,7 +147,8 @@
 | 3005 | CASDOOR_CREATE_USER_FAILED | 200 | 操作失败 |
 | 4001 / 4002 | DM_SEND_*_LIMIT | 200 | 额度/策略限制，需具体文案 |
 | 4101 / 4102 / 4103 | *_DAILY_CREATE_LIMIT | 200 | 额度限制，需具体文案 |
-| 401 / 403 / 404 / 405 / 409 / 429 / 500… | 通用 HTTP 码 | 同值 | 属 R3，保持 HTTP 语义 |
+| 400 / 401 / 403 / 404 / 405 / 409 / 429 | 通用 HTTP 码 | **200** | 4xx 属「可修正的业务失败」，见 §8 |
+| 500 / 502 / 503 / 504 | 通用 HTTP 码 | 同值 | 5xx 是真正的报错，保留并告警（§8） |
 
 ---
 
@@ -167,26 +174,31 @@
 | 场景 | 改前 | 改后 |
 |---|---|---|
 | 自定义业务码失败（1001/1006/2008/4101…） | HTTP 400，前端拿到 `undefined` | HTTP 200 + `code`/`msg`，前端可精准提示 |
-| 未授权 / 越权 / 路由 404 / 5xx | 401 / 403 / 404 / 5xx | 不变 |
-| 未捕获异常 | 500 + error_id | 不变 |
+| **未登录（`code=-101`）** | HTTP 401（网关硬编码 + 中间件回写） | **HTTP 200** + `code=-101` |
+| **无权限（`code=-403` / 403）** | HTTP 403 | **HTTP 200** + `code` |
+| **参数校验失败** | HTTP 400 / 422 | **HTTP 200** + `code=400` |
+| **业务资源不存在 / 路由 404** | HTTP 404 | **HTTP 200** + `code` |
+| 限流（429）/ 冲突（409） | HTTP 429 / 409 | **HTTP 200** + `code` |
+| 服务端真报错（5xx） | 5xx（部分无推送） | 5xx **不变** + 统一推送 pushme |
 | 查询类「无数据」 | 1006 → HTTP 400 | `code=0` → HTTP 200 |
 
 **风险**：少数「以响应对象是否存在判断成功」的写法（`if (res) {...}`）在业务失败时会从
 「抛 TypeError」变成「拿到对象」，可能误入成功分支。需在联调时排查；
 统一入口 `businessHandler` 及其它 `code === 0` 判断不受影响。
 
-**监控**：业务失败不再计入 4xx 比例，告警改以 5xx + `body.code` 维度统计。
+**监控**：业务失败全部不计入 HTTP 错误比例；告警只看 5xx（唯一保留的「真报错」信号）。
 
 ---
 
 ## 6. 验证方式
 
-1. **单元**：对 §3.1 全码表断言 `http_status_for_code()` 结果。
+1. **单元**：对 §3.1 全码表断言 `http_status_for_code()` 结果（4xx → 200，5xx → 同值）。
 2. **接口**（`TestClient`）：
    - `/api/v1/rpa/browser/control/status` 无会话 → `HTTP 200` + `code 0` + `session_exists:false`
    - `/api/v1/rpa/browser/control/webrtc/status` 无流 → `HTTP 200` + `code 0` + `enabled:false`
-   - 越权 → `403`；未登录 → `401`；漏传参数 → `400`；未捕获异常 → `500`
-3. **前端**：`businessHandler` 能弹出业务 `msg`（不再出现 `TypeError` 兜底文案）。
+   - 越权 → **200**；未登录 → **200** + `code=-101`；漏传参数 → **200**；未捕获异常 → `500` + 推送
+3. **网关**：无 JWT Cookie 请求受保护接口 → **200** + `code=-101`；上游 401/403 不再触发告警。
+4. **前端**：`businessHandler` 能弹出业务 `msg`（不再出现 `TypeError` 兜底文案）。
 
 ---
 
@@ -212,6 +224,9 @@
 - 服务端故障 `5xx`：`VideoStreamInitFailedException`、`GetBrowserSessionFailedException`、
   `GetBrowserInfoFailedException`、`WebRTCStreamNotActiveException`、`BilibiliLoginFailedException`
   （保留 5xx 以便告警；对用户只需通用文案）。
+
+> ⚠️ 上表是 §7.1 当时的结论（码值不动）。**§8 之后 HTTP 层统一收敛**：这些异常保留原来的
+> `code`（403 / 400 / 500…），但 403 与 400 对外一律是 HTTP 200，只有 5xx 仍返回 5xx。
 
 ### 7.2 码值语义复用拆分 ✅ 已实施
 
@@ -291,8 +306,96 @@
 是**路由不存在**，符合 §2 R3，保持不动。
 
 **保持不动**（与 §7.1 的归类一致）：缺参数的 `400`、权限类 `403`、
-`except Exception` 兜底的 `500` —— 它们本就是 HTTP 层语义（400 = 参数非法，
-403 = 无权限，5xx = 服务端故障并用于告警）。
+`except Exception` 兜底的 `500` —— 码值不动；但 §8 之后 `400` / `403` 的**对外 HTTP
+状态码统一为 200**（业务结果由 `body.code` 表达），只有 `5xx` 仍是真正的报错。
 
 前端配套：`LiveBox.vue` 里唯一按该码分支的一处
 （`if (response?.code !== 404)` → `!== 1007`）同步更新；其余调用点未消费该码。
+
+---
+
+## 8. 4xx 全面收敛为 200 + 5xx 统一告警（✅ 已实施）
+
+### 8.1 结论
+
+| 层 | 规则 |
+|---|---|
+| 业务码 → HTTP（`http_status_for_code`） | `-101` → **200**；`400~499` → **200**；`500~599` → **同值**；其余 → 200 |
+| `NotLoggedInException` | `http_status = 200`（此前是 401） |
+| `StarletteHTTPException` 处理器 | `status_code < 500` → **200**；`>= 500` → 同值 + **推送** |
+| `RequestValidationError` 处理器 | **200** + `code=400` |
+| `Exception` 兜底处理器 | 500 + error_id + **推送** |
+| `ErrorStatusMiddleware` | 语义不变，但 `http_status_for_code` 改后对 4xx 变 no-op |
+| 网关 `be-gateway` | 未登录 `resp.status(401)` → **200** + `code=-101`；上游 4xx 不再计入告警 |
+| RPA-Browser | `http_exception_handler` / `validation_exception_handler` 同步 4xx → 200 |
+
+### 8.2 为什么「4xx 不算报错」
+
+- 4xx 表示「调用方传错了 / 没登录 / 没权限」，是**可自行修正**的预期结果，不是服务端故障；
+- 把它当 HTTP 错误会让网关、监控、告警系统持续误报（历史上上游 401 也被计入告警）；
+- 前端 SDK `responseStyle: 'data'` 在非 2xx 时丢弃整个 body，业务 `msg` 全丢 —— 这是 R2 的老问题；
+- 统一后**HTTP 状态码只有 5xx 代表「真报错」**，告警阈值、监控看板、前端全局兜底全部围绕它。
+
+### 8.3 推送阈值：`ERROR_PUSH_MIN_STATUS`（与 HTTP 状态码解耦）
+
+HTTP 状态码统一（4xx → 200）之后，「**要不要推送**」不再由 HTTP 状态码决定，而是由
+「最低推送错误等级」决定：
+
+| 环境变量 | 含义 | 默认 |
+|---|---|---|
+| `ERROR_PUSH_MIN_STATUS` | 最低推送错误等级（等效 HTTP 状态码） | `500` |
+| `ERROR_PUSH_ENABLED` | 推送总开关（`0` 关闭） | `1` |
+
+错误码先被归一成**等级**（`severity_of_code()`）：`-101` → `401`；`400~599` → 同值；
+其余（`0`、`1000+` 自定义业务码）→ `0`（不参与阈值判定）。等级 `>= ERROR_PUSH_MIN_STATUS`
+才推送。
+
+| 配置 | 会推送的错误码 | 典型用途 |
+|---|---|---|
+| `500`（默认） | 500 / 502 / 503 / 504 … | 生产常态：只收真报错 |
+| `429` | 429 / 5xx | 观察限流 |
+| `404` | 404 / 409 / 422 / 429 / 5xx | 排查「接口不存在 / 资源冲突」 |
+| `401` | 401 / 403 / 404 … / 5xx | 排查登录态问题（**未登录量很大，注意刷屏**） |
+| `400` | 400 / 401 / 403 / 404 / 409 / 422 / 429 / 5xx | 联调期全量观察 |
+
+注意：阈值只影响**推送**，不影响 HTTP 状态码与 `body.code` —— 4xx 对外始终是 `HTTP 200`。
+
+### 8.4 推送链路（pushme）
+
+统一入口：`bili_common.core.error_push.schedule_server_error_push()`。
+
+- 触发点（每个都先过 `should_push_code()`）：
+  `_business_exception_handler`（业务异常码）、`_http_exception_handler`（HTTP 异常码）、
+  `_validation_exception_handler`（400）、`_unhandled_exception_handler`（500）、
+  `ErrorStatusMiddleware`（手写 `body.code`）、RPA 的 `custom_exception_handler` /
+  `http_exception_handler` / `global_exception_handler`（500 / 503）/ `database_connection_handler`（503）；
+- 走 `publish_push_message()` → `message_exchange` / `message.push` → be-message-service，
+  由 `push_aggregator` 按 `[f]` 主题聚合并实际调用 pushme（含 pushplus 等降级）；
+- **fire-and-forget**：`loop.create_task` 投递，推送异常自身被吞并打日志，绝不影响错误响应；
+- 标题格式：`[f][服务名@地址] HTTP {等级} 报错`，正文含 等级 / method / path / 错误摘要 / 截断堆栈；
+- RabbitMQ 地址解析：优先 `RABBITMQ_URL`，否则用 `RABBITMQ_HOST/PORT/USER/PASSWORD` 拼
+  （crawler 只提供分量，不提供整串）。
+
+### 8.5 网关侧
+
+- `app.js` 错误中间件：`err.status === 401` → `resp.status(200)` + `code=-101`；
+  5xx 仍以 5xx 返回。`collectBusinessErrorIfEnabled()` 让 `401` / `403` 也按
+  `ERROR_PUSH_MIN_STATUS` 决定是否进入告警聚合（默认 500 → 不采集）；
+- `ProxyHelper.js`：`GATEWAY_ALERT_UPSTREAM_MIN_STATUS` 默认值改为**跟随
+  `ERROR_PUSH_MIN_STATUS`**（缺省 500），上游 401/403 不再触发「上游报错」告警；
+  也可单独设置 `GATEWAY_ALERT_UPSTREAM_MIN_STATUS=400` 只观察上游 4xx。
+
+### 8.6 行为对照（自检）
+
+| 请求 | HTTP | body.code | 默认(500) 推送 |
+|---|---|---|---|
+| 无 JWT Cookie 访问受保护接口（网关） | 200 | -101 | 否 |
+| 无 `x-bili-mid` 访问 RequiredUser 接口 | 200 | -101 / 401 | 否 |
+| 非 root 访问 AdminUser 接口 | 200 | 403 | 否 |
+| 漏传必填参数 | 200 | 400 | 否 |
+| 访问不存在的路由 | 200 | 404 | 否 |
+| 限流 | 200 | 429 | 否 |
+| 未捕获异常 | 500 | 500 | **是** |
+| 上游服务不可达 | 502/504 | 502/504 | **是** |
+
+把 `ERROR_PUSH_MIN_STATUS` 调到 `400` 后，上表前 6 行的 4xx 也会推送（HTTP 仍是 200）。

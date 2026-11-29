@@ -272,6 +272,9 @@ services:
       # 本地报错会走 MESSAGE_CONFIG 的推送渠道；用独立名字便于与生产告警区分
       - SERVER_NAME=query
       - SERVER_ADDRESS=${SERVER_ADDRESS}
+      # 最低推送错误等级（等效 HTTP 状态码）：默认 500 只推 5xx；
+      # 调到 400 后 401/403/404/409/422/429 等 4xx 也会推送（HTTP 仍是 200）。
+      - ERROR_PUSH_MIN_STATUS=${ERROR_PUSH_MIN_STATUS:-500}
       - TZ=${ENV_TZ:-Asia/Shanghai}
       - SHOW_LOG=${FASTAPI_SHOW_LOG:-0}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
@@ -352,6 +355,9 @@ services:
       - MESSAGE_CONFIG=${MESSAGE_CONFIG:?请在 .env 里设置 MESSAGE_CONFIG（推送渠道配置 JSON，留空会让各服务启动时 pydantic 校验失败）}
       - SERVER_NAME=crawler
       - SERVER_ADDRESS=${SERVER_ADDRESS}
+      # 最低推送错误等级（等效 HTTP 状态码）：默认 500 只推 5xx；
+      # 调到 400 后 401/403/404/409/422/429 等 4xx 也会推送（HTTP 仍是 200）。
+      - ERROR_PUSH_MIN_STATUS=${ERROR_PUSH_MIN_STATUS:-500}
       - TZ=${ENV_TZ:-Asia/Shanghai}
       - SHOW_LOG=${FASTAPI_SHOW_LOG:-0}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}

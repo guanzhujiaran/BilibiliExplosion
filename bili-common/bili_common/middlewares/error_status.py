@@ -1,18 +1,17 @@
 """错误响应 HTTP 状态码归一化中间件（契约见 docs/response-code-design.md）。
 
 背景：业务代码里大量使用「返回响应体 + 非 0 业务码」表达失败，例如
-`return StandardResponse(code=403, msg="无权访问")`；FastAPI 默认仍以 HTTP 200 返回，
-而 HTTP 语义码（400~599）应当由 HTTP 状态码本身承载。逐处改写成 JSONResponse
-成本过高，故由本中间件在**响应出口统一兜底**：
+`return StandardResponse(code=403, msg="无权访问")`；FastAPI 默认仍以 HTTP 200 返回。
+逐处改写成 JSONResponse 成本过高，故由本中间件在**响应出口统一兜底**：
 
 - 仅处理 2xx 且 content-type 为 JSON 的响应；
 - 解析 body 顶层 `code`，`code == 0`（成功）原样返回；
 - `code != 0` → 按 `http_status_for_code()` 推导 HTTP 状态码后重写，body 内容不变。
 
-注意推导规则：`400~599` 沿用（403/404/409/429/5xx）、`-101` → 401，
-而**自定义业务码（1000+ 等）推导结果就是 200**，因此对业务码而言本中间件是 no-op。
-这是有意为之：业务失败由 `body.code` 表达 —— 若返回非 2xx，前端 SDK
-（`responseStyle='data'`）会丢弃整个响应体，前端将拿不到 `code` / `msg`。
+推导规则（§8）：`-101` 与 `400~499` 全部 **200**，只有 `500~599` 沿用并**推送 pushme 告警**。
+即：业务失败（未登录 / 无权限 / 参数非法 / 不存在 / 限流）在 HTTP 层全部是 200，
+由 `body.code` 表达 —— 若返回非 2xx，前端 SDK（`responseStyle='data'`）会丢弃整个
+响应体，前端将拿不到 `code` / `msg`。
 
 这样：异常路径（异常处理器）+ 手写返回路径（StandardResponse）两条链路对外表现一致。
 """
@@ -25,6 +24,11 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
+from bili_common.core.error_push import (
+    schedule_server_error_push,
+    severity_of_code,
+    should_push_code,
+)
 from bili_common.exceptions import http_status_for_code
 from bili_common.models.response_code import ResponseCode
 
@@ -41,7 +45,11 @@ DEFAULT_MAX_BODY_SIZE = 1 << 20  # 1MB
 
 
 class ErrorStatusMiddleware(BaseHTTPMiddleware):
-    """把「HTTP 2xx 但 body.code != 0」的响应改写为对应的非 200 状态码。"""
+    """把「HTTP 2xx 但 body.code 为 5xx」的响应改写为 5xx 并推送告警。
+
+    对 4xx 语义码与自定义业务码是 no-op（推导结果仍是 200），
+    它们的业务失败完全由 `body.code` 表达。
+    """
 
     def __init__(
         self,
@@ -88,7 +96,17 @@ class ErrorStatusMiddleware(BaseHTTPMiddleware):
         if code == ResponseCode.SUCCESS:
             return self._rebuild(response, body, response.status_code)
 
-        return self._rebuild(response, body, http_status_for_code(code))
+        status_code = http_status_for_code(code)
+        # 手写返回的错误码同样要按「最低推送等级」判定，否则只有异常路径才有告警：
+        # 默认阈值 500 → 只有 5xx 推；调低到 400 → 401/403/404/409/422/429 也推。
+        if should_push_code(code):
+            schedule_server_error_push(
+                status=severity_of_code(code),
+                method=request.method,
+                path=path,
+                detail=f"body.code={code} msg={payload.get('msg') or ''}",
+            )
+        return self._rebuild(response, body, status_code)
 
     @staticmethod
     def _rebuild(response: Response, body: bytes, status_code: int) -> Response:

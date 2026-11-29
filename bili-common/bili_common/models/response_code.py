@@ -14,9 +14,9 @@ class ResponseCode(IntEnumAutoDoc):
     SUCCESS = 0
 
     # 未登录：采用 B 站官方约定业务码 -101。
-    # 契约：业务状态一律由 body 的 `code` 表达；HTTP 状态码只表达 HTTP 层语义。
-    # -101 由 http_status_for_code() 映射为 401，前端同时也按 `code == -101` 判定，
-    # 两者互为兜底。完整设计见 docs/response-code-design.md。
+    # 契约：业务状态一律由 body 的 `code` 表达；HTTP 状态码只留「真正的报错」（5xx）。
+    # 因此 -101 由 http_status_for_code() 映射为 **HTTP 200**，前端按 `code == -101`
+    # 判定并跳登录。完整设计见 docs/response-code-design.md §8。
     NOT_LOGGED_IN = -101
 
     # 通用错误码
