@@ -431,6 +431,16 @@ services:
     # 127.0.0.1:<宿主机映射端口>（depends_on 只控制启动顺序，不解决 DNS）；
     # 端口也不再做 ports 映射（28000 直接监听宿主机，改由防火墙限制来源）。
     network_mode: host
+    # chromium 只以 type2 AppImage 分发，运行方式有两种：
+    #   1) 直接执行 AppImage —— 需要容器内能 FUSE 挂载（= 下面的 /dev/fuse + SYS_ADMIN）；
+    #   2) 没法 FUSE 时回落 `--appimage-extract`，在 chrome 目录解出
+    #      `<xxx>.AppImage.squashfs-root`（多占一份磁盘，且首次启动要额外解包时间）。
+    # 这里显式给 FUSE 能力，保持「直接跑 AppImage」这一种形态，不再产生 squashfs-root 目录。
+    # 安全代价：SYS_ADMIN 是较高权限，容器内若跑不可信代码需重新评估（当前容器只跑本项目代码）。
+    devices:
+      - /dev/fuse:/dev/fuse
+    cap_add:
+      - SYS_ADMIN
     build:
       context: .
       dockerfile: ./Dockerfile.mono

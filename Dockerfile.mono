@@ -420,6 +420,9 @@ RUN sed -i "s|deb.debian.org|${DEBIAN_MIRROR}|g; s|security.debian.org|${DEBIAN_
 # + git/curl/ca-certificates：modelscope/HF 拉取模型与 https 访问所需（与 base 现状能力对齐）
 # + xvfb：服务器无物理显示器，有头 chromium 必须靠 Xvfb 提供虚拟屏幕（DISPLAY=:99），
 #   否则启动即报 "Missing X server or $DISPLAY"（见 app/utils/virtual_display.py）
+# + libfuse2 / fuse3：chromium 以 AppImage 形式分发，type2 AppImage 依靠 FUSE 挂载自身，
+#   缺 fusermount 时只能退化成 `--appimage-extract` 解包出 <xxx>.AppImage.squashfs-root。
+#   容器还需 compose 侧挂 /dev/fuse + cap_add SYS_ADMIN（见 docker-compose.yml 的 rpa-browser）。
 RUN --mount=type=cache,id=apt-archives-bookworm,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-bookworm,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -449,6 +452,8 @@ RUN --mount=type=cache,id=apt-archives-bookworm,target=/var/cache/apt,sharing=lo
     fonts-noto-cjk \
     fonts-wqy-zenhei \
     fonts-dejavu-extra \
+    libfuse2 \
+    fuse3 \
     xvfb \
     git \
     curl \
