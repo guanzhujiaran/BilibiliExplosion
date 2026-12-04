@@ -622,8 +622,19 @@ services:
       # 运行进度 SSE
       - workflow_run_sse_heartbeat_interval=${WORKFLOW_RUN_SSE_HEARTBEAT_INTERVAL:-15}
       - workflow_run_progress_persist_interval=${WORKFLOW_RUN_PROGRESS_PERSIST_INTERVAL:-1.0}
-      # 运行消息 detail 最大字符数，0 = 不裁剪
+      # 运行消息 detail 最大字符数，0 = 不按用户配置裁剪（仍受下面的字节硬上限约束）
       - workflow_run_log_detail_max_length=${WORKFLOW_RUN_LOG_DETAIL_MAX_LENGTH:-0}
+      # 运行消息内存预算（长跑加固，见 docs/长跑运行内存加固计划书.md）
+      # 单条 detail 硬上限（UTF-8 字节）与单 run 环形缓冲 / 单连接队列的字节预算
+      - workflow_run_log_detail_max_bytes=${WORKFLOW_RUN_LOG_DETAIL_MAX_BYTES:-32768}
+      - workflow_run_log_buffer_max_bytes=${WORKFLOW_RUN_LOG_BUFFER_MAX_BYTES:-8388608}
+      - workflow_run_log_queue_max_bytes=${WORKFLOW_RUN_LOG_QUEUE_MAX_BYTES:-8388608}
+      # 长跑内存归还：周期任务间隔（秒，0 = 关闭）与 RSS 触发阈值（MB）
+      - workflow_memory_trim_interval=${WORKFLOW_MEMORY_TRIM_INTERVAL:-300}
+      - workflow_memory_trim_rss_threshold_mb=${WORKFLOW_MEMORY_TRIM_RSS_THRESHOLD_MB:-1024}
+      # 循环通用护栏默认值（动作参数留空时生效，0 = 不限制）
+      - workflow_loop_default_max_iterations=${WORKFLOW_LOOP_DEFAULT_MAX_ITERATIONS:-0}
+      - workflow_loop_default_max_duration_seconds=${WORKFLOW_LOOP_DEFAULT_MAX_DURATION_SECONDS:-0}
       # 容错熔断：一次运行中被 on_error=continue 跳过的失败步骤达到该数即判失败，0 = 关闭
       - workflow_tolerated_fail_failed_threshold=${WORKFLOW_TOLERATED_FAIL_FAILED_THRESHOLD:-10}
       # 重启断点恢复
@@ -659,6 +670,13 @@ services:
       # ---------- 13. 浏览器操作日志采集 ----------
       - action_log_default_enabled=${ACTION_LOG_DEFAULT_ENABLED:-false}
       - action_log_max_payload_length=${ACTION_LOG_MAX_PAYLOAD_LENGTH:-4000}
+      # debug 模式单字段 payload 上限（取代历史上的 0=不截断）与任何 payload 的硬上限
+      - action_log_debug_max_payload_length=${ACTION_LOG_DEBUG_MAX_PAYLOAD_LENGTH:-65536}
+      - action_log_max_payload_hard_limit=${ACTION_LOG_MAX_PAYLOAD_HARD_LIMIT:-262144}
+      # variables 结构瘦身档位：单字符串字符数 / 单 dict-list 项数 / 递归深度
+      - action_log_variables_max_str_length=${ACTION_LOG_VARIABLES_MAX_STR_LENGTH:-2048}
+      - action_log_variables_max_items=${ACTION_LOG_VARIABLES_MAX_ITEMS:-100}
+      - action_log_variables_max_depth=${ACTION_LOG_VARIABLES_MAX_DEPTH:-4}
       # 保留天数，0 = 永久保留
       - action_log_default_retention_days=${ACTION_LOG_DEFAULT_RETENTION_DAYS:-7}
       - action_log_cleanup_interval=${ACTION_LOG_CLEANUP_INTERVAL:-86400}
