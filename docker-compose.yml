@@ -441,6 +441,12 @@ services:
       - /dev/fuse:/dev/fuse
     cap_add:
       - SYS_ADMIN
+    # 只有 devices + cap_add 还不够：docker 默认的 docker-default AppArmor profile
+    # 会拦 mount(2)，实测表现是 `fuse: mount failed: Permission denied` /
+    # `Cannot mount AppImage`（此时 SYS_ADMIN 位已在 CapEff 里）。
+    # 解除 AppArmor 限制后 FUSE 才能挂上；不使用 privileged: true（权限过宽）。
+    security_opt:
+      - apparmor=unconfined
     build:
       context: .
       dockerfile: ./Dockerfile.mono
