@@ -1,6 +1,6 @@
 # be-message 审核状态机 OOP 重构方案（定稿 v2）
 
-> 状态：定稿（含全部评审决策）
+> 状态：定稿（含全部评审决策）；阶段一/二/三已落地
 > 适用范围：`be-message-service`
 > 目标读者：负责 be-message 审核/互动/治理的开发者
 
@@ -248,6 +248,7 @@ class AuditFlowOrchestrator:
 | 私信 | content_manual(人工审核) | REJECTED/HIDDEN → 主 REJECTED/HIDDEN（不可见） |
 | 头像 | url_check(URL/合规) | APPROVE → 主 NORMAL(公开新头像)；REJECT → 主 REJECTED |
 | 话题 | content_manual | NORMAL → 主 NORMAL；REJECT → 主 REJECTED |
+| 用户资料（昵称/签名） | content_manual（**起点 = NORMAL**） | 先发后审：NORMAL --REJECT/HIDE--> REJECTED/HIDDEN；REJECTED/HIDDEN --APPROVE--> NORMAL |
 | 举报 | report(举报处置) | **独立**，不并入主 auditStatus（举报成立仅作为"触发下架"外因） |
 
 ### 9.5 与阶段一单状态机骨架的关系
@@ -271,9 +272,64 @@ class AuditFlowOrchestrator:
 8. 适配 feed 引擎/索引/列名改名牵连的查询代码。
 > 未上线：不做历史数据迁移；模型改后重启即按新定义建表。
 
-### 阶段三：迁移存量调用到编排层 + 补齐流水
-9. 先动低风险：头像/封面/话题 `approve/reject` → 各资源 `AuditStateMachine` + `AuditFlow`；顺带统一 pending_list 列表骨架。
-10. 再动高风险：`DynamicBiz.audit_approve/reject/hide` 改薄封装并挂多环节（text_auto/content_manual）；评论/私信状态写入切统一映射器；补齐各资源 `TResourceAuditLog` 写入。
+### 阶段三：迁移存量调用到编排层 + 补齐流水（已落地 2026-12-06）
+9. 头像/封面/话题 `approve/reject` → `AvatarAuditMachine` / `FolderCoverAuditMachine` / `TopicAuditMachine`（`resources/`，统一写 `bizType=AVATAR/FOLDER_COVER/TOPIC` 流水）。pending_list 保持各资源既有签名（未做统一列表骨架）。
+10. `DynamicBiz.audit_approve/reject/hide` 改薄封装，挂 `content_manual` + `report` 两个环节（自动文本审核在发布链路以 CREATE 流水落库，不注册为 Flow）；评论 / 私信状态写入切 `action_for_state` 统一映射，并补齐 `TResourceAuditLog`（`bizType=COMMENT/DM`）。
+
+**落地要点**：
+
+- 基类 `ResourceAuditMachine` 统一 `bizType` + `bizId` 映射与流水写入（动作经 `ACTION_TO_LOG`，下架映射新增的 `MomentAuditLogActionEnum.HIDE`）；
+- 事务边界：`on_enter` 只做同事务副作用（Feed 同步 / FORWARD 计数 / 评论计数 / 会话预览 / 审核字段），通知与跨库写留在 `commit()` 之后；
+- 私信写扩散双行用 `DmAuditUnit` 聚合视图，保证「一次迁移、一条流水」；
+- **DDL**：`TResourceAuditLog.actionType` 的 MySQL ENUM 需补 `'HIDE'`：
+  `ALTER TABLE TResourceAuditLog MODIFY COLUMN actionType ENUM('CREATE','EDIT','APPROVE','REJECT','RESUBMIT','DELETE','HIDE') NOT NULL;`
+
+### 阶段三补：用户资料（昵称 / 个性签名）先发后审（已落地 2026-12-06）
+
+昵称 / 签名原先只有「同步文本审核、命中即 422」，没有审核单、无状态可迁移。补齐方案
+不是改成先审后发（会牺牲改名实时性），而是**让状态机从「已通过」这个状态开始**：
+
+- **落单**：`/user_info/update` 写入 pptr 成功后，对实际变更的字段 upsert
+  `TUserProfileAudit`（`(mid, field)` 唯一，`value` + `fallbackValue`），
+  初始 `auditStatus=NORMAL`，并写一条 `CREATE` 流水（`bizType=USER_PROFILE`，
+  `bizId=单据 pk`）；
+- **状态机**：`UserProfileAuditMachine` 迁移表为
+  `NORMAL→REJECTED/HIDDEN`、`REJECTED/HIDDEN→NORMAL`，另预留 `AUDITING→NORMAL/REJECTED`
+  供将来对高危用户强制待审；
+- **处置副作用**：`commit()` 之后把 pptr `TUserDetail` 对应字段回滚到 `fallbackValue`
+  （恢复则写回 `value`），跨库写失败只告警（与头像审核一致）；站内通知复用
+  `send_audit_result_notice`（`昵称/个性签名` + 结果）；
+- **接口**：处置 / 恢复复用通用审核接口（`bizType=user_profile`），
+  管理端列表 / 统计见 `GET /api/v1/user/profile/audit/*`；
+- **不混用举报域**：被举报对象是用户（`USER`，bizId=mid），资料单是 `USER_PROFILE`
+  （bizId=pk），两者的 `hide` 互不影响（`UserBiz.hide` 仍为预留空实现）。
+
+**DDL**（dev 已执行，生产上线需同步）：
+
+```sql
+ALTER TABLE TResourceAuditLog MODIFY COLUMN bizType ENUM(
+  'DYNAMIC','LOTTERY','RPA_ACTION','RPA_WORKFLOW','RPA_BROWSER','RPA_PLUGIN','COMMENT',
+  'USER','TOPIC','DM','AVATAR','FOLDER_COVER','REPORT','OTHERS_LOT_DYN','RPA_TAG','USER_PROFILE'
+) NOT NULL;
+
+CREATE TABLE TUserProfileAudit (
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  pk BIGINT NOT NULL AUTO_INCREMENT,
+  mid BIGINT NOT NULL,
+  field ENUM('UNAME','SIGN') NOT NULL,
+  value VARCHAR(1024),
+  fallbackValue VARCHAR(1024),
+  auditStatus ENUM('NORMAL','AUDITING','REJECTED','HIDDEN','DELETED') NOT NULL,
+  auditOperatorMid BIGINT,
+  auditReason VARCHAR(500),
+  auditedAt DATETIME,
+  CONSTRAINT TUserProfileAudit_pkey PRIMARY KEY (pk),
+  CONSTRAINT uq_user_profile_audit_mid_field UNIQUE (mid, field),
+  INDEX idx_user_profile_audit_status_created (auditStatus, created_at DESC),
+  INDEX ix_TUserProfileAudit_created_at (created_at)
+);
+```
 
 ### 阶段四：收尾
 11. 清理裸字符串/旧枚举引用，全走映射器。

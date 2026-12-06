@@ -35,6 +35,11 @@ class InteractionBizTypeEnum(IntEnumAutoDoc):
     # lottery_id，若拿 dynId 当 LOTTERY 的 bizId，会被 check_lottery_exist 判不存在，
     # 导致点赞/收藏 400、详情与跳转定位失败——故单开本类型，不复用 LOTTERY。
     OTHERS_LOT_DYN = 15
+    # 用户资料（昵称 / 个性签名）审核域（2.72.0）：**先发后审**——用户改资料即时生效并
+    # 落一条 `normal` 单据（文本审核已在写入前同步拦截），管理端事后可驳回 / 下架并
+    # 回滚 pptr 公开资料。bizId = TUserProfileAudit.pk（同一用户 uname / sign 各一张单，
+    # 故不能像 USER 那样用 mid）。
+    USER_PROFILE = 16
 
     # ===== 审核统计域（`GET /audit/statistics?bizType=` 直接复用本枚举，计划书 §5.13）=====
     # 注意：9~13 为审核域单据 / 聚合口径，仅用于审核统计与审核队列归属，

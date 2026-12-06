@@ -151,6 +151,17 @@
   - **私信**：管理端审核 `NORMAL/AUDITING/REJECTED/HIDDEN`，不可见态聊天窗过滤。
 - **审核流水**：`TResourceAuditLog`（bizType+bizId）承载全部资源审核流转记录，管理端统一查询。
 
+**阶段三落地（存量调用迁移 + 统一流水，2026-12-06）**：
+
+- **各资源机器**（`app/services/moderation/resources/`）：`ResourceAuditMachine` 基类声明 `biz_type` + `biz_id_of(row)`，默认实现「统一写 `TResourceAuditLog`」与「单环节 `flows()`」；子类只写 `TRANSITIONS` 与 `on_enter`。
+  - `dynamic.DynamicAuditMachine`：`bizType=DYNAMIC, bizId=dynId`；环节 `content_manual`（通过/驳回）+ `report`（举报处置下架）。自动文本审核在发布链路完成（CREATE 流水），不产生独立迁移，故不注册为 Flow。
+  - `topic.TopicAuditMachine`：`bizType=TOPIC, bizId=topicId`；仅 `AUDITING→NORMAL/REJECTED`。
+  - `avatar.AvatarAuditMachine` / `folder_cover.FolderCoverAuditMachine`：`bizType=AVATAR/FOLDER_COVER, bizId=审核单 pk`；`AUDITING→NORMAL/REJECTED`。
+  - `comment.CommentAuditMachine`：`bizType=COMMENT, bizId=rpid`；`NORMAL/AUDITING/REJECTED/HIDDEN --approve/reject/hide--> NORMAL/REJECTED/HIDDEN`（restore = approve）。计数同步（`root_count/all_count/TInteractionStat.commentCount`）落在 `on_enter`。
+  - `dm.DmAuditMachine`：`bizType=DM, bizId=msgkey`；写扩散双行通过 `DmAuditUnit` 聚合视图一次迁移、一次流水，`on_enter` 同步会话预览占位与接收方会话快照。
+- **事务边界约定**：`on_enter` 只做**同事务**副作用（Feed 同步 / FORWARD 源计数 / 评论区计数 / 会话预览 / 审核字段），通知与跨库写（pptr 公开头像）仍是 `commit` 之后的弱依赖，留在服务层。
+- **流水动作**：`MomentAuditLogActionEnum` 增 `HIDE=7`（下架），`ModerationAction.HIDE` 唯一映射到此；`rejectReason` 语义扩展为「驳回 / 下架原因」。
+
 ### 5.2 消息投递模型
 
 - **通知（读扩散）**：发布即对目标可见，`/pull` 游标去重；可见性读取时过滤；`publish_at` 用 `func.now()`。**入口唯一** `NotifyService.create`（含幂等包装），管理端/RPC/系统触发均落到它。
@@ -278,7 +289,13 @@
 - **权限设置页独立**：管理端权限页从消息域拆出独立路由 `/app/admin/permission`（`ADMIN_PERMISSION`，组件 `views/admin/AdminPermissionView.vue`），侧边栏独立「权限设置」分组（isMessageRoot 可见），不再挂在「消息管理端」组下；路由名枚举同步为 `ADMIN_PERMISSION`。
 - **通知管理区分系统通知 / 用户通知**：`NotifyMessage.target_type` 已有 ALL/ROLE/LEVEL/VIP/CUSTOM 五类（CUSTOM=逗号分隔 mid 的定向用户通知）；`GET /message/notify/admin/list` 加 `target_type` 筛选，列表 target 列用「系统通知 / 用户通知」tag 区分；发布表单选 CUSTOM 时以公共组件 `UserSearchPicker`（多选模式）搜索点选用户合成 target_value，不再手填 mid。`UserSearchPicker` 同时支持单选 / 多选两种模式。
 
-**统计域枚举收口**：`/audit/statistics?bizType=` 直接复用 `bili_common.models.interaction.InteractionBizTypeEnum`（审核域补充成员 TOPIC=9 / DM=10 / AVATAR=11 / FOLDER_COVER=12 / REPORT=13，仅作审核统计与队列归属、不作为互动资源 ID），删除 be-message 侧自造的 `AuditStatsBizType`；非审核域成员（LOTTERY/RPA_*/USER）请求统计返回 400。**admin list 统一 `bizType` 参数名**：有资源子类型维度的审核 list 接口（动态 `/community/audit/list`（MomentTypeEnum）、评论 `/comment/admin/audit`（InteractionBizTypeEnum）、举报 `/report/admin/list`（InteractionBizTypeEnum））均以 `bizType` 筛选特定资源；无子类型维度的话题 / 头像 / 封面 / 私信不加。
+**统计域枚举收口**：`/audit/statistics?bizType=` 直接复用 `bili_common.models.interaction.InteractionBizTypeEnum`（审核域补充成员 TOPIC=9 / DM=10 / AVATAR=11 / FOLDER_COVER=12 / REPORT=13 / **USER_PROFILE=16**，仅作审核统计与队列归属、不作为互动资源 ID），删除 be-message 侧自造的 `AuditStatsBizType`；非审核域成员（LOTTERY/RPA_*/USER）请求统计返回 400。
+
+**用户资料审核（2.72.0，昵称 / 个性签名「先发后审」）**：昵称 `TUserDetail.uname` / 签名 `TUserDetail.sign` 仍是**即时生效 + 同步文本审核**（`/api/v1/user/user_info/update` 命中高危词直接 422，不排队、不改「先审后发」体验），但每次实际变更会 upsert 一张 `TUserProfileAudit` 单据（`(mid, field)` 唯一，`value` + `fallbackValue`，`auditStatus` **起点即 `NORMAL`**），统一写 `TResourceAuditLog`（`bizType=USER_PROFILE`，`bizId=单据 pk`）：
+- 管理端事后处置：`NORMAL → REJECTED`（驳回）/ `HIDDEN`（下架），**`commit()` 之后**把 pptr 公开字段回滚到 `fallbackValue`；恢复 `REJECTED/HIDDEN → NORMAL` 时写回 `value`；均站内通知用户（复用 `send_audit_result_notice`）。跨库写失败只告警（同头像审核）。
+- 处置 / 恢复**复用通用审核接口**（`bizType=user_profile`，`bizId=pk`），管理端列表 / 统计：`GET /api/v1/user/profile/audit/list`、`/statistics`（`RootUser`）。
+- 与举报域严格区分：被举报对象是用户（`USER`，bizId=mid），资料单是 `USER_PROFILE`（bizId=pk），`UserBiz.hide` 仍为预留空实现；资料单据**不是**可举报资源。
+- DDL：`TResourceAuditLog.bizType` 枚举补 `USER_PROFILE`；新表 `TUserProfileAudit`（建表语句见 `docs/be-message-审核状态机OOP重构方案.md` §阶段三补）。**admin list 统一 `bizType` 参数名**：有资源子类型维度的审核 list 接口（动态 `/community/audit/list`（MomentTypeEnum）、评论 `/comment/admin/audit`（InteractionBizTypeEnum）、举报 `/report/admin/list`（InteractionBizTypeEnum））均以 `bizType` 筛选特定资源；无子类型维度的话题 / 头像 / 封面 / 私信不加。
 - **私信审核页对齐（message-dm）**：顶部统一 `AdminAuditTabs`（单选状态 Tab，非 root 仅「待审核」），删除页头刷新与状态下拉、表格右上重复刷新按钮；表格新增行内操作列（状态机：待审核=通过/驳回、已过审=驳回撤回、已驳回=通过恢复、已下架=恢复），批量工具栏与封禁保留；统计卡网格修复（总览卡移出网格），`/message/dm/admin/stats` 的 `today_new` 改按 `msgkey` 去重与 `total_dm` 口径一致。
 - **评论审核页对齐（message-comment）**：状态多选下拉收敛为 `AdminAuditTabs` 单选 Tab（待审核/已过审/已驳回/已下架，非 root 仅「待审核」，权限语义不变），页头标题并入 Tabs，保留评论区类型（bizType）筛选与统计卡；至此动态/话题/头像/封面/举报/私信/评论七个审核页全部为「上方统计总览 + 状态 Tab 切换」统一布局。
 
