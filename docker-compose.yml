@@ -527,8 +527,10 @@ services:
       # 浏览器指纹的默认出口代理：直接复用 crawler 的 PROXY_SERVER（根 .env 里配置），
       # 不再依赖本机 3128 的代理池，容器内也无需额外的 .env.dev
       - default_proxy_server=${PROXY_SERVER}
-      # 代理绕过列表（逗号 / 分号分隔的 host 规则）：命中的主机直连；空 = 不绕过
-      - browser_proxy_bypass=${BROWSER_PROXY_BYPASS:-}
+      # 代理绕过列表（逗号 / 分号分隔的 host 规则）：命中的主机直连；空 = 不绕过。
+      # 默认绕过 B 站风控指纹域名：hdaa.shuzilm.cn 只有 A 记录，IPv6 出口池无法拨通，
+      # 取不到指纹时发布按钮会静默放弃提交（表现为评论没发出去且无 captcha）
+      - browser_proxy_bypass=${BROWSER_PROXY_BYPASS:-*.shuzilm.cn}
       # 容器访问外网（首次下载 chromium、调用外部 API）用的代理
       - proxy_server_url=${PROXY_SERVER_URL:-http://host.docker.internal:10809}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-1234-2234-3234-4234}
