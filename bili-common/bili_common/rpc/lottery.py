@@ -329,6 +329,56 @@ class CheckOthersLotDynExistRpcResult(SQLModel):
     )
 
 
+# ============ 数据报告存在性校验（2.73.0，be-message 客户端 → crawler）============
+# 周报 / 月报由 crawler 定时任务自动生成（无个人作者），bizId = bilidb.data_report.reportId。
+# be-message 点赞 / 收藏 / 评论前经本契约校验报告是否存在，并顺带回捞标题供消息卡片展示。
+
+
+class CheckDataReportExistRpcParams(SQLModel):
+    """check_data_report_exist 方法请求参数。
+
+    ``report_ids`` 优先（批量查询）；为空时回退到单个 ``report_id``。
+    """
+
+    report_id: int | None = Field(
+        default=None, description="数据报告主键（data_report.reportId），单查用"
+    )
+    report_ids: list[int] = Field(
+        default_factory=list,
+        description="报告主键批量列表（批量查，优先于 report_id）",
+    )
+
+
+class DataReportDetailItem(SQLModel):
+    """数据报告单个资源详情（批量响应元素）。"""
+
+    report_id: int = Field(description="数据报告主键")
+    exists: bool = Field(default=False, description="报告是否存在")
+    title: str | None = Field(default=None, description="报告标题")
+    cover: str | None = Field(default=None, description="封面图链接（无则 null）")
+    jumpUrl: str | None = Field(
+        default=None, description="站内跳转目标（route:...，缺省为 null）"
+    )
+
+
+class CheckDataReportExistRpcResult(SQLModel):
+    """check_data_report_exist 方法响应数据。
+
+    批量请求走 ``items``；单查仍填充 ``exists`` / ``report_id`` 等单条字段。
+    """
+
+    exists: bool = Field(default=False, description="报告是否存在（单查）")
+    report_id: int | None = Field(
+        default=None, description="校验的 reportId（回显，单查）"
+    )
+    title: str | None = Field(default=None, description="报告标题")
+    cover: str | None = Field(default=None, description="封面图链接")
+    jumpUrl: str | None = Field(default=None, description="站内跳转目标")
+    items: list[DataReportDetailItem] = Field(
+        default_factory=list, description="批量查询结果（report_ids 时返回）"
+    )
+
+
 # ============ 抽奖卡片批量详情（2.67.0）============
 # 热门抽奖榜由 be-message 聚合「热度 id」，卡片内容经 crawler 只读查询服务的
 # `GetLotteryDetailList` 一次批量回捞（HTTP）；响应形态与 GetLotteryDetail 的 data
@@ -491,6 +541,9 @@ __all__ = [
     "CheckOthersLotDynExistRpcParams",
     "CheckOthersLotDynExistRpcResult",
     "OthersLotDynDetailItem",
+    "CheckDataReportExistRpcParams",
+    "CheckDataReportExistRpcResult",
+    "DataReportDetailItem",
     "LotteryCard",
     "LotteryCardList",
     "LotteryCardRaw",

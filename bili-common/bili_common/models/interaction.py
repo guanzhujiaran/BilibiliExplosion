@@ -40,6 +40,10 @@ class InteractionBizTypeEnum(IntEnumAutoDoc):
     # 回滚 pptr 公开资料。bizId = TUserProfileAudit.pk（同一用户 uname / sign 各一张单，
     # 故不能像 USER 那样用 mid）。
     USER_PROFILE = 16
+    # 数据报告（周报 / 月报，2.73.0）：由 crawler 定时任务按抽奖数据自动生成，
+    # **无个人作者**，bizId = bilidb.data_report.reportId。与动态（用户发布）区分开，
+    # 详情页使用独立路由，支持点赞 / 收藏 / 评论 / 分享等通用互动。
+    DATA_REPORT = 17
 
     # ===== 审核统计域（`GET /audit/statistics?bizType=` 直接复用本枚举，计划书 §5.13）=====
     # 注意：9~13 为审核域单据 / 聚合口径，仅用于审核统计与审核队列归属，

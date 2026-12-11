@@ -66,6 +66,8 @@ class RpcMethodName(StrEnumAutoDoc):
     CHECK_LOTTERY_EXIST = "check_lottery_exist"
     # 第三方抽奖动态存在性校验（2.61.0，be-message 客户端调用；查 t_lotdyninfo.dynId）
     CHECK_OTHERS_LOT_DYN_EXIST = "check_others_lot_dyn_exist"
+    # 数据报告存在性校验（2.73.0，be-message 客户端调用；查 bilidb.data_report.reportId）
+    CHECK_DATA_REPORT_EXIST = "check_data_report_exist"
 
     # pptr 用户相关（be-message 服务端 / be-gateway 客户端）
     GET_USER_INFO = "get_user_info"
@@ -183,6 +185,7 @@ ALLOWED_RPC_METHODS: list[RpcMethodInfo] = [
 _INTERNAL_RPC_METHODS: tuple[str, ...] = (
     str(RpcMethodName.CHECK_LOTTERY_EXIST),
     str(RpcMethodName.CHECK_OTHERS_LOT_DYN_EXIST),
+    str(RpcMethodName.CHECK_DATA_REPORT_EXIST),
 )
 
 
