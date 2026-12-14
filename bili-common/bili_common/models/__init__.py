@@ -43,6 +43,7 @@ from bili_common.models.lottery_query import (
     LotterySearchPaginationParams,
     LotteryAdvancedQueryParams,
     OthersLotDynListFilterMetadata,
+    LiveLotteryFilterMetadata,
 )
 from bili_common.models.rpc import (
     RpcMethodName,
@@ -191,6 +192,7 @@ __all__ = [
     "LotterySearchPaginationParams",
     "LotteryAdvancedQueryParams",
     "OthersLotDynListFilterMetadata",
+    "LiveLotteryFilterMetadata",
     "RpcMethodName",
     "ROUTING_KEY_PREFIX",
     "ALLOWED_RPC_METHODS",

@@ -387,7 +387,102 @@ class OthersLotDynListFilterMetadata(LotteryPaginationParams):
     )
 
 
+class LiveLotteryFilterMetadata(LotteryPaginationParams):
+    """直播抽奖落库列表筛选参数元数据
+
+    仅用于 ``api_GetLotteryFilterParams`` 自动生成前端筛选 UI 元数据，
+    不作为 ``api_GetLiveLotteryList`` 的 FastAPI 依赖注入模型
+    （该接口沿用内联 Query 参数，避免改动既有签名与 SDK）。
+    """
+
+    lottery_type: str | None = Field(
+        default=None,
+        json_schema_extra={
+            "filter_display_name": "抽奖类型",
+            "filter_widget": "select",
+            "filter_enum_values": [
+                {"label": "金宝箱", "value": "gold_box"},
+                {"label": "天选时刻", "value": "anchor"},
+                {"label": "红包", "value": "red_pocket"},
+                {"label": "人气红包", "value": "popular_red_pocket"},
+            ],
+            "filter_description": "按抽奖类型筛选，不选为全部类型",
+        },
+    )
+
+    status: str | None = Field(
+        default="-1",
+        json_schema_extra={
+            "filter_display_name": "参与状态",
+            "filter_widget": "select",
+            "filter_param_type": "enum",
+            "filter_enum_values": [
+                {"label": "进行中（默认）", "value": "-1"},
+                {"label": "原始状态 0", "value": "0"},
+                {"label": "原始状态 1", "value": "1"},
+                {"label": "原始状态 2", "value": "2"},
+            ],
+            "filter_default": "-1",
+            "filter_description": (
+                "默认仅进行中：跨类型复合判定且 end_time 未过期；"
+                "清空（不选择）即查看全部历史数据"
+            ),
+            "filter_placeholder": "默认仅进行中，清空查看全部",
+        },
+    )
+
+    room_id: int | None = Field(
+        default=None,
+        json_schema_extra={
+            "filter_display_name": "直播间 ID",
+            "filter_widget": "number",
+            "filter_description": "按采集来源直播间精确筛选",
+            "filter_placeholder": "输入直播间 ID",
+        },
+    )
+
+    keyword: str | None = Field(
+        default=None,
+        json_schema_extra={
+            "filter_display_name": "关键词",
+            "filter_widget": "input",
+            "filter_description": "匹配标题 / 礼物 / 奖品 / 发送者",
+            "filter_placeholder": "搜索标题 / 奖品 / 礼物 / 发送者",
+        },
+    )
+
+    sort_by: str = Field(
+        default="last_seen_at",
+        json_schema_extra={
+            "filter_display_name": "排序字段",
+            "filter_widget": "select",
+            "filter_enum_values": [
+                {"label": "最近采集", "value": "last_seen_at"},
+                {"label": "首次采集", "value": "first_seen_at"},
+                {"label": "开始时间", "value": "start_time"},
+                {"label": "结束时间", "value": "end_time"},
+                {"label": "记录 ID", "value": "id"},
+            ],
+            "filter_description": "全部视图下会先按是否进行中置顶，再按此字段排序",
+        },
+    )
+
+    sort_order: str = Field(
+        default="desc",
+        json_schema_extra={
+            "filter_display_name": "排序方向",
+            "filter_widget": "select",
+            "filter_enum_values": [
+                {"label": "降序", "value": "desc"},
+                {"label": "升序", "value": "asc"},
+            ],
+            "filter_description": "排序方向",
+        },
+    )
+
+
 __all__ = [
+    "LiveLotteryFilterMetadata",
     "LotteryDataSortEnum",
     "SortOrderEnum",
     "OthersLotDynSortEnum",
