@@ -409,6 +409,36 @@ services:
       - TZ=${ENV_TZ:-Asia/Shanghai}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+  frontend:
+    container_name: be-frontend
+    build:
+      context: ./Vue3FrontEndDemoExercise
+      dockerfile: Dockerfile
+      args:
+        # 预渲染与 SSR 取数目标：静态注入服务端 bundle，需构建期可访问。
+        # 默认直连宿主机映射的只读查询容器（23336），不打 23333 生产爬虫；
+        # 构建机连不到本地查询容器时改传公网网关地址。
+        PRERENDER_API_TARGET: ${PRERENDER_API_TARGET:-http://host.docker.internal:23336}
+        # 构建期 sitemap 详情清单：直连只读查询容器（宿主机 23336），不打 23333
+        SEO_QUERY_API: ${SEO_QUERY_API:-http://host.docker.internal:23336}
+        SEO_DETAIL_LIMIT: ${SEO_DETAIL_LIMIT:-2000}
+      extra_hosts:
+        - "host.docker.internal:host-gateway"
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      - NITRO_HOST=0.0.0.0
+      - NITRO_PORT=3000
+      # 运行期 OG/详情 SSR 的只读查询目标（编排内直连查询容器，不经公网）
+      - NUXT_SSR_API_TARGET=${NUXT_SSR_API_TARGET:-http://be-bilibili-crawler-query:23336}
+      - TZ=${ENV_TZ:-Asia/Shanghai}
+    volumes:
+      # 4087 张动作图标不进镜像：挂成 dist/client 下的静态目录，等价于原静态部署的单独同步
+      - ./Vue3FrontEndDemoExercise/action-icons:/app/dist/client/action-icons:ro
+    depends_on:
+      - be-bilibili-crawler-query
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
   casdoor:
     container_name: fastapi-casdoor
     image: casbin/casdoor:latest
