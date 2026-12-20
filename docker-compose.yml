@@ -435,8 +435,9 @@ services:
       - ACTION_ICONS_DIR=/app/action-icons
       - TZ=${ENV_TZ:-Asia/Shanghai}
     volumes:
-      # 4087 张动作图标（~581MB）不进镜像：运行期只读挂载，由 Nitro 中间件流式返回
-      - ./Vue3FrontEndDemoExercise/action-icons:/app/action-icons:ro
+      # 4087 张动作图标（~581MB）不进镜像也不进 Git（.gitignore 忽略 *.png）：
+      # 部署前需把资源包同步到宿主机该目录，或用 ACTION_ICONS_HOST_DIR 指向已有目录。
+      - ${ACTION_ICONS_HOST_DIR:-./Vue3FrontEndDemoExercise/action-icons}:/app/action-icons:ro
     depends_on:
       - be-bilibili-crawler-query
     extra_hosts:
