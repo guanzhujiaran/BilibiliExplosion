@@ -1037,3 +1037,31 @@ B 站用「合集 / 系列」做内容聚合，本项目没有，由「收藏」
 - **自动优先流转**：PASS 直接放行（动态可跳过 AUDITING）；AUDIT 落人工队列复用 `TResourceAuditLog` 记流水；REJECT 直接拒并给作者原因。
 - **分阶段**：P0 统一引擎+词库+单测 → P1 接入评论/动态正文 → P2 扩展话题/私信/收藏夹/举报/RPA → P3 治理闭环（通过/驳回命中词反馈词库）。
 - **数据/契约**：新增 `services/audit/`（word_filter/link_checker/engine）；各资源创建入口发布前调引擎分流；评论 DFA 抽成共享 word_filter。
+
+---
+
+## 9. 资源申诉闭环（D 组 · 合规闭环 B，2026-12-20）
+
+> 目标：被驳回 / 下架的用户内容提供统一申诉入口，管理端 RootUser 审核队列；
+> 申诉通过走现有状态机恢复 NORMAL，不直接改列；全流程写审核流水与通知。
+
+### 9.1 范围
+- 首期覆盖用户可拥有资源：DYNAMIC / COMMENT / TOPIC / DM / USER_PROFILE / AVATAR / FOLDER_COVER。
+- LOTTERY / DATA_REPORT 等无个人作者资源不开放申诉；封禁申诉（`bizType=user_ban`）为 P1 扩展，本期不做。
+
+### 9.2 数据模型
+- 新表 `TResourceAppeal`：`id`（雪花）、`bizType`（IntEnum）、`bizId`、`mid`、`reason`、`status`（PENDING/APPROVED/REJECTED IntEnum）、`reviewerMid`、`reviewRemark`、`createdAt`、`reviewedAt`。
+- 唯一索引 `(bizType, bizId, mid, openFlag)`：待审 `openFlag=1`，结案置 NULL（MySQL 唯一索引允许多 NULL），保证同一资源同一用户只有一条待审申诉。
+
+### 9.3 服务与 API
+- `app/services/moderation/appeal.py`：提交（校验资源归属 + 当前状态必须是 REJECTED/HIDDEN + 无待审重复）、列表（用户只看自己 / 管理员看全部）、审核（通过调用 `get_biz(bizType, bizId).audit_approve` 或状态机 `transition(APPROVE)`，驳回只结案 + 通知；状态已变化时幂等关闭）。
+- `app/api/appeal.py`：`POST /api/v1/audit/appeal`、`GET /api/v1/audit/appeal/mine`、`GET /api/v1/audit/appeal/admin/list`、`POST /api/v1/audit/appeal/admin/review`。保持 HTTP 200 + body.code；ID 字符串出参（`@auto_str`）；时间秒级 int。
+- 通知走 `app/services/audit/notify.py` 的统一入口，弱依赖；审核人不能是申诉人本人，仅 RootUser 可审。
+
+### 9.4 状态机
+- `ModerationAction` 不新增 RESTORE：申诉通过复用 `APPROVE`（REJECTED/HIDDEN → NORMAL），与人工审核通过同一条流转与流水口径。
+- 流水由资源 `audit_approve` / `AuditStateMachine.transition()` 统一写 `TResourceAuditLog`，申诉服务不直接更新资源 `auditStatus`。
+
+### 9.5 前端
+- 用户端「我的申诉」页 + 管理端「申诉审核」页，路由与侧栏入口沿用现有审核页守卫。
+- hey-api SDK 必须重新生成，禁止手改 `src/api/**/hey-api/`；未生成前不提交依赖新符号的前端实现。
