@@ -203,6 +203,15 @@ services:
       #   - bilidyndetail / t_lotdyninfo / t_lotuserspaceresp：冷数据表归档（校验后删库）
       #   - lot_dyn_info：抽奖信息业务导出（只导已过完的整月）
       - DYN_BACKUP_DIR=/app/scripts/database/dyn_backup
+      # ===== 数据库磁盘空间自愈（冷归档每日检查 / 表空间维护 / 文件生命周期）=====
+      # 所有开关默认值保守（写入守卫默认关闭，观察一周后再通过 .env 开启）
+      - COLD_ARCHIVE_SCHEDULE_ENABLED=${COLD_ARCHIVE_SCHEDULE_ENABLED:-true}
+      - COLD_ARCHIVE_CRON=${COLD_ARCHIVE_CRON:-0 5 * * *}
+      - COLD_ARCHIVE_EXPORT_CRON=${COLD_ARCHIVE_EXPORT_CRON:-0 4 1 * *}
+      - TABLESPACE_MAINTENANCE_CRON=${TABLESPACE_MAINTENANCE_CRON:-0 8 * * *}
+      - COLD_ARCHIVE_FILE_KEEP_DAYS=${COLD_ARCHIVE_FILE_KEEP_DAYS:-365}
+      - COLD_ARCHIVE_WRITE_GUARD_ENABLED=${COLD_ARCHIVE_WRITE_GUARD_ENABLED:-false}
+      - COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS=${COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS:-0}
     build:
       context: .
       dockerfile: ./Dockerfile.mono
@@ -712,6 +721,12 @@ services:
       - action_log_cleanup_interval=${ACTION_LOG_CLEANUP_INTERVAL:-86400}
       # 固定行数上限（0 = 不限制）：超限按时间列从旧到新删除
       - action_log_max_rows=${ACTION_LOG_MAX_ROWS:-2000000}
+      # InnoDB 空洞回收：DELETE 不缩 .ibd，按阈值 ANALYZE + ALTER TABLE FORCE
+      - action_log_tablespace_reclaim_enabled=${ACTION_LOG_TABLESPACE_RECLAIM_ENABLED:-true}
+      - action_log_tablespace_reclaim_interval=${ACTION_LOG_TABLESPACE_RECLAIM_INTERVAL:-86400}
+      - action_log_tablespace_max_free_pct=${ACTION_LOG_TABLESPACE_MAX_FREE_PCT:-20.0}
+      - action_log_tablespace_min_free_gb=${ACTION_LOG_TABLESPACE_MIN_FREE_GB:-1.0}
+      - action_log_tablespace_lock_wait_timeout=${ACTION_LOG_TABLESPACE_LOCK_WAIT_TIMEOUT:-30}
       - resource_record_max_rows=${RESOURCE_RECORD_MAX_ROWS:-2000000}
       - record_cap_delete_batch_size=${RECORD_CAP_DELETE_BATCH_SIZE:-10000}
       - resource_record_cleanup_interval=${RESOURCE_RECORD_CLEANUP_INTERVAL:-86400}

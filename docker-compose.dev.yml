@@ -364,6 +364,14 @@ services:
       - llm_apis=${llm_apis:-[]}
       - sqlalchemy_logging=False
       - DYN_BACKUP_DIR=/app/scripts/database/dyn_backup
+      # 数据库磁盘空间自愈开关（与生产同名，默认值保守）
+      - COLD_ARCHIVE_SCHEDULE_ENABLED=${COLD_ARCHIVE_SCHEDULE_ENABLED:-true}
+      - COLD_ARCHIVE_CRON=${COLD_ARCHIVE_CRON:-0 5 * * *}
+      - COLD_ARCHIVE_EXPORT_CRON=${COLD_ARCHIVE_EXPORT_CRON:-0 4 1 * *}
+      - TABLESPACE_MAINTENANCE_CRON=${TABLESPACE_MAINTENANCE_CRON:-0 8 * * *}
+      - COLD_ARCHIVE_FILE_KEEP_DAYS=${COLD_ARCHIVE_FILE_KEEP_DAYS:-365}
+      - COLD_ARCHIVE_WRITE_GUARD_ENABLED=${COLD_ARCHIVE_WRITE_GUARD_ENABLED:-false}
+      - COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS=${COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS:-0}
       # 爬虫开始 / 结束推送开关（默认全关）：逗号分隔 crawler_name，* 表示全部爬虫
       - CRAWLER_PUSH_START=${CRAWLER_PUSH_START:-}
       - CRAWLER_PUSH_END=${CRAWLER_PUSH_END:-}
