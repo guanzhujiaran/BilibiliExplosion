@@ -1012,15 +1012,25 @@ B 站用「合集 / 系列」做内容聚合，本项目没有，由「收藏」
 
 ### 7.2 遗留 / 待办
 - 评论前端组件接入、动态审核总统计、i18n 前端 Phase 5-11、评论性能优化。
-- 内容审核统一引擎（敏感词+用户风控+链接域名+人工，见 §8）未实现。
+- 内容审核统一引擎已落地（`app/services/audit/`，见 §8）：P0/P1 完成，P2 覆盖评论/动态/收藏夹/资料/私信/话题；剩余边界见 §8「已实现与边界」。
 - 中台流程（RPA 审批联动/举报审核/细粒度权限/操作审计）待跟进。
 - seed RPA 资源（操作 `rpa/action`、插件 `rpa/plugin`、提交审批 `rpa/approval`）待接入（见 §5.7）。
+- 申诉闭环（D 组）落地后在此补充；封禁申诉（bizType=user_ban）为 P1 扩展，本期不做。
 
 ---
 
-## 8. 内容审核机制细化（规划设计草案，未实现）
+## 8. 内容审核机制细化（已实现 + 边界）
 
 > 目标：按不同资源设不同审核制度；文字统一走**敏感词 + 用户风控 + 链接域名 + 人工**四层；能自动审的自动审掉。词库 `fwwdn/sensitive-stop-words` 下载为仓库静态词表。
+
+### 8.1 已实现与边界（C 组 · 合规闭环 A，2026-12-20）
+- **引擎**：`app/services/audit/`（`engine.py` / `word_filter.py` / `link_checker.py` / `mask.py` / `notify.py`）已落地，`AuditDecision={PASS, AUDIT, REJECT}`；判定顺序为链接黑名单 → 高危词 → 中危词（风险用户从严）→ 未知域名 → 低危词（风险用户升人工）→ PASS。`reason` 中命中词一律经 `mask_word()` 打码，库内保留原文。
+- **词库降级**：`word_filter` 加载失败/文件缺失返回空集合并告警，宁可放行不误杀；支持管理端热加载。
+- **已接入**：评论、动态、收藏夹名称/描述、用户资料（昵称/签名）、私信正文、话题名称/描述。私信 REJECT 落库不投递并通知发送者，AUDIT 沿用先审后发；话题 REJECT 直接置 `REJECTED` 并写 `auditRejectReason`，中危仍 `AUDITING`。
+- **用户风控**：`app/services/audit/risk.py::resolve_user_risk(session, mid, service)` 统一装配 `UserRisk`（生效封禁 / 违规累计 / 低等级新号），所有 `audit_text` 调用点均传 `risk=`；进程内短 TTL 缓存避免每次发布查库。
+- **词表单一来源**：旧 `comment_audit.py` 的 DFA 已废弃并委托 `word_filter`（保留兼容 re-export），不再维护第二份词表。
+- **通知**：`send_audit_notice` / `send_audit_result_notice` 为弱依赖，失败只记日志；状态变更统一走 `AuditStateMachine` / 资源 `audit_approve`，业务代码不直接写 `auditStatus`。
+- **剩余边界**：图片内容（头像/封面）仍只做 URL 域名校验；RPA 资源文字、举报理由未接入；违规累计阈值为固定规则、暂不支持按社区分级配置；申诉恢复由 D 组单独落地，不改状态机流转表。
 
 - **审核制度矩阵**：动态正文/话题/评论/私信摘要/收藏夹名/举报理由/RPA 资源文字按风险分级（命中低放行/中进人工/高拒）；头像/封面保留图片 URL 域名校验。
 - **统一引擎 `AuditEngine`** 输出 `decision ∈ {PASS, REJECT, AUDIT}`：①敏感词（Trie，按高中低分档，中→AUDIT）②用户风控（封禁/被举报/违规累计从严）③链接域名（黑名单拒/白名单放/未知审）④综合（有 REJECT 即拒，全 PASS 才过，否则 AUDIT）。
