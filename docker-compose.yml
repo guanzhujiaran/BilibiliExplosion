@@ -420,6 +420,7 @@ services:
       - "host.docker.internal:host-gateway"
   frontend:
     container_name: be-frontend
+    restart: unless-stopped
     build:
       context: ./Vue3FrontEndDemoExercise
       dockerfile: Dockerfile
