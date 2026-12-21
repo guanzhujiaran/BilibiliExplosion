@@ -669,6 +669,8 @@ services:
       - workflow_run_log_detail_max_bytes=${WORKFLOW_RUN_LOG_DETAIL_MAX_BYTES:-32768}
       - workflow_run_log_buffer_max_bytes=${WORKFLOW_RUN_LOG_BUFFER_MAX_BYTES:-8388608}
       - workflow_run_log_queue_max_bytes=${WORKFLOW_RUN_LOG_QUEUE_MAX_BYTES:-8388608}
+      # 调试模式自动关闭：工作流级 log_debug 开启 N 天后自动关闭，0 = 不自动关闭
+      - WORKFLOW_LOG_DEBUG_MAX_DAYS=${WORKFLOW_LOG_DEBUG_MAX_DAYS:-3}
       # 长跑内存归还：周期任务间隔（秒，0 = 关闭）与 RSS 触发阈值（MB）
       - workflow_memory_trim_interval=${WORKFLOW_MEMORY_TRIM_INTERVAL:-300}
       - workflow_memory_trim_rss_threshold_mb=${WORKFLOW_MEMORY_TRIM_RSS_THRESHOLD_MB:-1024}
