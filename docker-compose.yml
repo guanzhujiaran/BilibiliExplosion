@@ -212,6 +212,12 @@ services:
       - COLD_ARCHIVE_FILE_KEEP_DAYS=${COLD_ARCHIVE_FILE_KEEP_DAYS:-365}
       - COLD_ARCHIVE_WRITE_GUARD_ENABLED=${COLD_ARCHIVE_WRITE_GUARD_ENABLED:-false}
       - COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS=${COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS:-0}
+      # ===== 事件循环卡顿治理（第 14 次改造）=====
+      # MessageToDict 已移出事件循环（to_thread + 并发信号量），但仍占 GIL；
+      # 临时把 dyn_detail 并发从 20 降到 8，降低同时在途的大响应转换数量。
+      - CONCURRENCY__DYN_DETAIL=${CONCURRENCY__DYN_DETAIL:-8}
+      # cookie 反序列化已不再触发 browserforge 指纹重算，恢复 Redis 持久化。
+      - BILI_COOKIE__PERSIST_TO_REDIS=true
     build:
       context: .
       dockerfile: ./Dockerfile.mono

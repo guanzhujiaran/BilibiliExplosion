@@ -372,6 +372,9 @@ services:
       - COLD_ARCHIVE_FILE_KEEP_DAYS=${COLD_ARCHIVE_FILE_KEEP_DAYS:-365}
       - COLD_ARCHIVE_WRITE_GUARD_ENABLED=${COLD_ARCHIVE_WRITE_GUARD_ENABLED:-false}
       - COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS=${COLD_ARCHIVE_WRITE_GUARD_KEEP_DAYS:-0}
+      # 与生产一致：限制 dyn_detail 同时在途的大响应转换数，恢复 cookie Redis 持久化
+      - CONCURRENCY__DYN_DETAIL=${CONCURRENCY__DYN_DETAIL:-8}
+      - BILI_COOKIE__PERSIST_TO_REDIS=true
       # 爬虫开始 / 结束推送开关（默认全关）：逗号分隔 crawler_name，* 表示全部爬虫
       - CRAWLER_PUSH_START=${CRAWLER_PUSH_START:-}
       - CRAWLER_PUSH_END=${CRAWLER_PUSH_END:-}
