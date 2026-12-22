@@ -2,7 +2,7 @@
 description: 
 alwaysApply: true
 enabled: true
-updatedAt: 2026-11-08T04:18:28.324Z
+updatedAt: 2026-12-22T21:07:34.122+08:00
 provider: 
 ---
 
@@ -52,8 +52,5 @@ provider:
         WRITE 类看 crawler），不是 RPA / 客户端的问题。
       - 只读查询场景也可走 `be-bilibili-crawler-query`（23336）的只读 HTTP 接口（同样不依赖爬虫）。
 
-5. 不在 docker 里跑的服务（`be-message-service` 由 VS Code 调试会话启动）**不要**擅自 kill / 重启，
-   改完代码在回复里提示用户重启调试会话即可。
-
-6. 只重启本次改动涉及的容器；`mysql` / `redis` / `rabbitmq` / `nginx` / `casdoor` / `milvus` 等基础设施
+5. 只重启本次改动涉及的容器；`mysql` / `redis` / `rabbitmq` / `nginx` / `casdoor` / `milvus` 等基础设施
    不要因为代码改动去重启，除非任务本身就是修基础设施。
