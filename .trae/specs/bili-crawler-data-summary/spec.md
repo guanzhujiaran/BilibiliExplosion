@@ -101,3 +101,27 @@
 - 话题抽奖 / 直播抽奖 / 第三方动态抽奖 的同类统计（数据源在独立存储，需另接）。
 - 趋势图（近 N 天每日新增折线）、各类型「参与人数」分布、即将开奖 Top N 明细列表、爬虫健康度联合展示。
 - 定时快照/历史对比（需新增快照表或缓存层）。
+
+## 8. 修订：近 14 天新增趋势口径（2026-12-28）
+
+`trend` 中 `others_dyn`（第三方动态抽奖）序列原口径直接按 `t_lotdyninfo.created_at`
+统计全部收录行，会把非抽奖动态、仅作转发来源标记的源动态、以及已由 `lotdata`
+（official/reserve/charge 三条序列）统计过的官方/预约/充电抽奖重复计入。
+
+改为：
+- 只统计「真正的抽奖动态」：`t_lot_extra_info` 中 `lot_type='common' AND is_lot=1`
+  （与第三方抽奖列表 `GetOthersLotDynList` 默认筛选一致）；
+- 排除 `officialLotType` 为官方抽奖 / 预约抽奖 / 充电抽奖的记录，并反查
+  `dyndetail.lotdata.business_id` 排除已收录进 `lotdata` 的动态，避免与
+  `lotdata` 三条趋势序列重复计数（同一动态只会在 `lotdata` 侧出现一次）；
+- 按 `created_at`（首次入库时间，重复 merge 不刷新）分天，并用
+  `COUNT(DISTINCT dynId)` 保证同一动态只计一次、跨天不重复。
+
+`official / reserve / charge` 三条序列仍来自 `lotdata`，口径不变。
+
+同时对齐汇总行 `others_dyn`（`get_others_lot_summary`）：
+- `total` 改为 `t_lot_extra_info` 中 `lot_type='common' AND is_lot=1` 的数量
+  （与第三方抽奖列表默认 total 一致，走索引 count，不再统计全量 `t_lotdyninfo`）；
+- `new_prev_day / new_yesterday / new_this_week / new_this_month` 与 trend 同一口径：
+  `common is_lot=1` + 排除官方/预约/充电 + 排除已收录进 `dyndetail.lotdata`，
+  按 `created_at` 窗口统计并 `COUNT(DISTINCT dynId)` 去重。
